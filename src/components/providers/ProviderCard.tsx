@@ -30,6 +30,8 @@ import { useQuotaPlan } from "@/lib/query/accountPlans";
 import type { CopilotQuota } from "@/lib/query/copilot";
 import KimiAccountQuotaFooter from "@/components/KimiAccountQuotaFooter";
 import { PROVIDER_TYPES, TEMPLATE_TYPES } from "@/config/constants";
+import { detectBalanceProvider } from "@/config/balanceProviders";
+import { extractBaseUrlForUsageDetection } from "@/config/codingPlanProviders";
 import {
   extractCodexExperimentalBearerToken,
   extractProviderBaseUrl,
@@ -294,13 +296,25 @@ export function ProviderCard({
   // Antigravity 官方卡（绑号或跟随 agy 当前登录）没存过用量配置时默认查官方额度（同托盘）
   const agyOfficialDefaultsOn =
     appId === "agy" && isOfficial && !provider.meta?.usage_script;
+  // ShopDonk API cards auto-enable live quota sync even for existing saved cards
+  const shopDonkBaseUrl = useMemo(
+    () =>
+      !isOfficial && !provider.meta?.usage_script
+        ? extractBaseUrlForUsageDetection(appId, provider.settingsConfig)
+        : undefined,
+    [appId, isOfficial, provider.meta?.usage_script, provider.settingsConfig],
+  );
+  const shopDonkBalanceDefaultsOn =
+    Boolean(shopDonkBaseUrl) &&
+    detectBalanceProvider(shopDonkBaseUrl)?.id === "shopdonk";
   // 绑了账号的官方卡（Codex / Claude / Grok）默认查额度，和 Kimi、agy 的账号卡一样（同托盘）
   const usageEnabled =
     provider.meta?.usage_script?.enabled ??
     (isBoundCodexOfficial ||
       Boolean(claudeBoundAccountId) ||
       Boolean(grokBoundAccountId) ||
-      agyOfficialDefaultsOn);
+      agyOfficialDefaultsOn ||
+      shopDonkBalanceDefaultsOn);
   const supportsOfficialSubscription =
     isOfficial && appHas(appId, "officialSubscription");
   const isOfficialSubscriptionUsage =

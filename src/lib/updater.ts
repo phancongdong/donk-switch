@@ -1,4 +1,5 @@
 import { getVersion } from "@tauri-apps/api/app";
+import { usageApi } from "@/lib/api/usage";
 
 export type UpdateChannel = "stable" | "beta";
 
@@ -7,6 +8,9 @@ export interface UpdateInfo {
   availableVersion: string;
   notes?: string;
   pubDate?: string;
+  setupUrl?: string;
+  portableUrl?: string;
+  releaseUrl?: string;
 }
 
 /** 自动更新在后台下好、等用户确认安装的版本（后端 `app_update::ReadyUpdate`）。 */
@@ -44,26 +48,25 @@ export async function getCurrentVersion(): Promise<string> {
 }
 
 export async function checkForUpdate(
-  opts: CheckOptions = {},
+  _opts: CheckOptions = {},
 ): Promise<
   { status: "up-to-date" } | { status: "available"; info: UpdateInfo }
 > {
-  // 动态引入，避免在未安装插件时导致打包期问题
-  const { check } = await import("@tauri-apps/plugin-updater");
-
-  const currentVersion = await getCurrentVersion();
-  const update = await check({ timeout: opts.timeout ?? 30000 } as any);
-
-  if (!update) {
+  const res = await usageApi.checkDonkSwitchUpdate();
+  if (!res.hasUpdate) {
     return { status: "up-to-date" };
   }
 
-  const info: UpdateInfo = {
-    currentVersion,
-    availableVersion: (update as any).version ?? "",
-    notes: (update as any).notes,
-    pubDate: (update as any).date,
+  return {
+    status: "available",
+    info: {
+      currentVersion: res.currentVersion,
+      availableVersion: res.availableVersion,
+      notes: res.notesVi || res.notesEn || undefined,
+      pubDate: res.publishedAt ?? undefined,
+      setupUrl: res.setupUrl,
+      portableUrl: res.portableUrl,
+      releaseUrl: res.releaseUrl,
+    },
   };
-
-  return { status: "available", info };
 }

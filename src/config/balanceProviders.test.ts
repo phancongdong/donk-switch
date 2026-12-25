@@ -106,4 +106,30 @@ describe("injectBalanceUsageScript", () => {
     });
     expect(provider.meta?.usage_script).toBeUndefined();
   });
+
+  it("detects ShopDonk HTTPS endpoints and auto-enables balance queries", () => {
+    for (const url of [
+      "https://api.shopdonk.com",
+      "https://api.shopdonk.com/v1",
+      "https://shopdonk.com/v1",
+      "HTTPS://API.SHOPDONK.COM:443/v1",
+    ]) {
+      expect(detectBalanceProvider(url)?.id).toBe("shopdonk");
+      expect(detectBalanceProvider(url)?.enabledByDefault).toBe(true);
+    }
+    for (const url of [
+      "http://api.shopdonk.com/v1",
+      "https://shopdonk.com.example.com/v1",
+      "https://example.com/api.shopdonk.com/v1",
+    ]) {
+      expect(detectBalanceProvider(url)).toBeUndefined();
+    }
+    expectBalanceEnabled(
+      injectBalanceUsageScript("claude", {
+        settingsConfig: {
+          env: { ANTHROPIC_BASE_URL: "https://api.shopdonk.com" },
+        },
+      }),
+    );
+  });
 });

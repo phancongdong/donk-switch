@@ -61,6 +61,14 @@ export const BALANCE_PROVIDERS: readonly BalanceProviderEntry[] = [
       /^\s*https:\/\/(?:[^/?#@]*@)?(?:[\w-]+\.)*88api\.(?:ai|net)\.?(?::\d+)?(?=[/?#]|\s*$)/i,
     enabledByDefault: true,
   },
+  {
+    // ShopDonk Gateway (api.shopdonk.com / shopdonk.com), HTTPS only
+    id: "shopdonk",
+    label: "ShopDonk",
+    pattern:
+      /^\s*https:\/\/(?:[^/?#@]*@)?(?:[\w-]+\.)*shopdonk\.com\.?(?::\d+)?(?=[/?#]|\s*$)/i,
+    enabledByDefault: true,
+  },
 ];
 
 /** 根据 Base URL 认出官方余额查询供应商；认不出返回 undefined */

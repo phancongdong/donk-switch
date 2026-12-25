@@ -1,0 +1,19 @@
+{
+  "version": "4.0.62",
+  "items": [
+    {
+      "type": "new",
+      "zh": "支持在卡片与用量页实时同步 ShopDonk 实际额度与请求明细",
+      "zh-TW": "支援在卡片與用量頁即時同步 ShopDonk 實際額度與請求明細",
+      "en": "Live ShopDonk quota, balance, today spend, and per-request Gateway logs in cards & Usage",
+      "ja": "ShopDonk の残高・本日の利用額・リクエスト履歴をリアルタイム同期"
+    },
+    {
+      "type": "new",
+      "zh": "内置 Donk Switch 版本更新检测，及时提醒升级新版",
+      "zh-TW": "內建 Donk Switch 版本更新偵測，及時提醒升級新版",
+      "en": "Built-in Donk Switch update checker with direct release notifications",
+      "ja": "Donk Switch の最新リリース通知と更新チェック機能を内蔵"
+    }
+  ]
+}

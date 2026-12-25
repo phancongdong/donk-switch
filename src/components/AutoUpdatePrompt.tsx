@@ -26,13 +26,33 @@ function readDismissed(): string | null {
  */
 export function AutoUpdatePrompt() {
   const { t } = useTranslation();
-  const { readyUpdate, routingInUse, refreshAutoUpdate, resetDismiss } =
-    useUpdate();
+  const {
+    readyUpdate,
+    routingInUse,
+    refreshAutoUpdate,
+    resetDismiss,
+    hasUpdate,
+    updateInfo,
+    isDismissed,
+    dismissUpdate,
+  } = useUpdate();
   const [dismissedVersion, setDismissedVersion] = useState(readDismissed);
   const [installing, setInstalling] = useState(false);
 
-  const version = readyUpdate?.version;
-  const visible = !!version && dismissedVersion !== version;
+  const readyVersion = readyUpdate?.version;
+  const donkReleaseUpdate =
+    !readyVersion &&
+    Boolean(hasUpdate) &&
+    !isDismissed &&
+    Boolean(updateInfo?.availableVersion) &&
+    Boolean(updateInfo?.setupUrl || updateInfo?.releaseUrl)
+      ? updateInfo
+      : null;
+
+  const version = readyVersion ?? donkReleaseUpdate?.availableVersion;
+  const visible =
+    (!!readyVersion && dismissedVersion !== readyVersion) ||
+    (!!donkReleaseUpdate && dismissedVersion !== donkReleaseUpdate.availableVersion);
 
   // 显示期间定时重取状态：用户可能在提示挂着时才开路由，「请求会中断」的警告要跟上
   useEffect(() => {
@@ -48,14 +68,32 @@ export function AutoUpdatePrompt() {
   const handleLater = useCallback(() => {
     if (!version) return;
     setDismissedVersion(version);
+    if (donkReleaseUpdate) {
+      dismissUpdate?.();
+    }
     try {
       localStorage.setItem(DISMISSED_KEY, version);
     } catch {
       // 存不下就只在本次运行里不再弹
     }
-  }, [version]);
+  }, [dismissUpdate, donkReleaseUpdate, version]);
 
   const handleInstall = useCallback(async () => {
+    if (donkReleaseUpdate) {
+      try {
+        const portable = await settingsApi.isPortable().catch(() => false);
+        const url =
+          (portable
+            ? donkReleaseUpdate.portableUrl
+            : donkReleaseUpdate.setupUrl) ||
+          donkReleaseUpdate.releaseUrl ||
+          "https://github.com/phancongdong/donk-switch/releases/latest";
+        await settingsApi.openExternal(url);
+      } catch (error) {
+        console.error("[AutoUpdatePrompt] Failed to open release URL", error);
+      }
+      return;
+    }
     setInstalling(true);
     try {
       resetDismiss();
@@ -91,9 +129,11 @@ export function AutoUpdatePrompt() {
         </p>
         {/* 缩进 = 图标宽 14px + 间距 6px，和标题文字左对齐 */}
         <p className="ps-5 text-caption text-fg-2">
-          {routingInUse
-            ? t("autoUpdate.readyBodyRouting")
-            : t("autoUpdate.readyBody")}
+          {donkReleaseUpdate?.notes
+            ? donkReleaseUpdate.notes
+            : routingInUse
+              ? t("autoUpdate.readyBodyRouting")
+              : t("autoUpdate.readyBody")}
         </p>
         <div className="grid grid-cols-2 gap-1.5 pt-2">
           <Button

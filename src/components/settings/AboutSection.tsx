@@ -139,13 +139,16 @@ export function AboutSection({
 
       if (!displayVersion) {
         await settingsApi.openExternal(
-          "https://github.com/farion1231/cc-switch/releases",
+          "https://github.com/phancongdong/donk-switch/releases",
         );
         return;
       }
 
+      const tag = displayVersion.endsWith("-donk")
+        ? displayVersion
+        : `${displayVersion}-donk`;
       await settingsApi.openExternal(
-        `https://github.com/farion1231/cc-switch/releases/tag/${displayVersion}`,
+        `https://github.com/phancongdong/donk-switch/releases/tag/${tag}`,
       );
     } catch (error) {
       console.error("[AboutSection] Failed to open release notes", error);
@@ -154,7 +157,7 @@ export function AboutSection({
   }, [t, updateInfo?.availableVersion, version]);
 
   const handleOpenGithub = useCallback(() => {
-    void settingsApi.openExternal("https://github.com/farion1231/cc-switch");
+    void settingsApi.openExternal("https://github.com/phancongdong/donk-switch");
   }, []);
 
   const handleDismissStarPrompt = useCallback(() => {
@@ -168,6 +171,18 @@ export function AboutSection({
 
   const handleCheckUpdate = useCallback(async () => {
     if (hasUpdate) {
+      if (updateInfo?.setupUrl || updateInfo?.portableUrl || updateInfo?.releaseUrl) {
+        const dlUrl =
+          (isPortable ? updateInfo.portableUrl : updateInfo.setupUrl) ||
+          updateInfo.releaseUrl ||
+          "https://github.com/phancongdong/donk-switch/releases/latest";
+        try {
+          await settingsApi.openExternal(dlUrl);
+        } catch (error) {
+          console.error("[AboutSection] Open update URL failed", error);
+        }
+        return;
+      }
       if (isPortable) {
         try {
           await settingsApi.openPortableUpdateDownload(

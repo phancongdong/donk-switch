@@ -5,6 +5,9 @@ use crate::services::model_pricing::{
     ModelCatalogSource, ModelPricingInfo, ModelsDevSyncConfig, ModelsDevSyncResult,
     ModelsDevSyncState,
 };
+use crate::services::shopdonk_usage::{
+    self, DonkSwitchUpdateInfo, ShopDonkKeyDescriptor, ShopDonkSyncedUsageResponse,
+};
 use crate::services::usage_stats::*;
 use crate::store::AppState;
 use tauri::State;
@@ -387,6 +390,103 @@ pub async fn rebuild_codex_usage(
 pub async fn fetch_exchange_rates(
 ) -> Result<crate::services::exchange_rates::FetchedExchangeRates, AppError> {
     crate::services::exchange_rates::fetch_usd_rates().await
+}
+
+#[tauri::command]
+pub async fn list_shopdonk_keys(
+    state: State<'_, AppState>,
+) -> Result<Vec<ShopDonkKeyDescriptor>, AppError> {
+    run_db_query(&state, |db| {
+        Ok(shopdonk_usage::discover_shopdonk_keys(db)
+            .into_iter()
+            .map(|k| k.descriptor)
+            .collect())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn get_shopdonk_synced_usage(
+    state: State<'_, AppState>,
+    key_id: Option<String>,
+    days: Option<u32>,
+    limit: Option<u32>,
+    model: Option<String>,
+    tz_offset_minutes: Option<i32>,
+) -> Result<ShopDonkSyncedUsageResponse, AppError> {
+    let discovered = run_db_query(&state, |db| {
+        Ok(shopdonk_usage::discover_shopdonk_keys(db))
+    })
+    .await?;
+
+    let synced_at = chrono::Utc::now().to_rfc3339();
+    if discovered.is_empty() {
+        return Ok(ShopDonkSyncedUsageResponse {
+            has_keys: false,
+            keys: Vec::new(),
+            selected_key_id: None,
+            synced_at,
+            source: "shopdonk_gateway".to_string(),
+            fallback_summary_only: false,
+            data: None,
+            error: None,
+        });
+    }
+
+    let descriptors: Vec<ShopDonkKeyDescriptor> =
+        discovered.iter().map(|k| k.descriptor.clone()).collect();
+    let selected = key_id
+        .as_deref()
+        .and_then(|wanted| discovered.iter().find(|k| k.descriptor.key_id == wanted))
+        .unwrap_or(&discovered[0]);
+
+    let selected_id = selected.descriptor.key_id.clone();
+    let raw_key = selected.raw_key.clone();
+    let origin = shopdonk_usage::shopdonk_origin();
+    let clean_days = days.unwrap_or(1);
+    let clean_limit = limit.unwrap_or(150);
+    let clean_tz = tz_offset_minutes.unwrap_or(420);
+
+    match shopdonk_usage::fetch_shopdonk_usage_logs_at(
+        &origin,
+        &raw_key,
+        clean_days,
+        clean_limit,
+        model.as_deref(),
+        clean_tz,
+    )
+    .await
+    {
+        Ok((data, is_fallback)) => Ok(ShopDonkSyncedUsageResponse {
+            has_keys: true,
+            keys: descriptors,
+            selected_key_id: Some(selected_id),
+            synced_at,
+            source: if is_fallback {
+                "shopdonk_check_fallback".to_string()
+            } else {
+                "shopdonk_gateway".to_string()
+            },
+            fallback_summary_only: is_fallback,
+            data: Some(data),
+            error: None,
+        }),
+        Err(err) => Ok(ShopDonkSyncedUsageResponse {
+            has_keys: true,
+            keys: descriptors,
+            selected_key_id: Some(selected_id),
+            synced_at,
+            source: "shopdonk_gateway".to_string(),
+            fallback_summary_only: false,
+            data: None,
+            error: Some(err),
+        }),
+    }
+}
+
+#[tauri::command]
+pub async fn check_donk_switch_update() -> Result<DonkSwitchUpdateInfo, String> {
+    shopdonk_usage::check_donk_switch_update().await
 }
 
 #[cfg(test)]

@@ -13,6 +13,9 @@ import type {
   ModelsDevSyncState,
   PaginatedLogs,
   SessionSyncResult,
+  ShopDonkKeyDescriptor,
+  ShopDonkSyncedUsageResponse,
+  DonkSwitchUpdateInfo,
 } from "@/types/usage";
 import type { FetchedExchangeRates, UsageResult } from "@/types";
 import type { AppId } from "./types";
@@ -231,5 +234,30 @@ export const usageApi = {
   /** 取 USD 对各显示币种的汇率：主源 open.er-api.com，失败退 floatrates.com */
   fetchExchangeRates: async (): Promise<FetchedExchangeRates> => {
     return invoke("fetch_exchange_rates");
+  },
+
+  // ShopDonk Gateway live usage synchronization
+  listShopDonkKeys: async (): Promise<ShopDonkKeyDescriptor[]> => {
+    return invoke("list_shopdonk_keys");
+  },
+
+  getShopDonkSyncedUsage: async (params?: {
+    keyId?: string;
+    days?: number;
+    limit?: number;
+    model?: string;
+    tzOffsetMinutes?: number;
+  }): Promise<ShopDonkSyncedUsageResponse> => {
+    return invoke("get_shopdonk_synced_usage", {
+      keyId: params?.keyId,
+      days: params?.days,
+      limit: params?.limit,
+      model: params?.model,
+      tzOffsetMinutes: params?.tzOffsetMinutes,
+    });
+  },
+
+  checkDonkSwitchUpdate: async (): Promise<DonkSwitchUpdateInfo> => {
+    return invoke("check_donk_switch_update");
   },
 };

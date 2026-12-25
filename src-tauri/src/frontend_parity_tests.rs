@@ -115,6 +115,15 @@ const BALANCE_URLS: &[&str] = &[
     "https://88api.net.example.com/v1",
     "https://example.com/88api.net/v1",
     "api.88api.net/v1",
+    // ShopDonk Gateway (HTTPS only, host-boundary matched)
+    "https://api.shopdonk.com",
+    "https://api.shopdonk.com/v1",
+    "https://shopdonk.com/v1",
+    "HTTPS://API.SHOPDONK.COM:443/v1",
+    "http://api.shopdonk.com/v1",
+    "https://shopdonk.com.example.com/v1",
+    "https://example.com/api.shopdonk.com/v1",
+    "api.shopdonk.com/v1",
     // The MiMo Token Plan host takes a tp- key that cannot read the account balance.
     "https://token-plan-cn.xiaomimimo.com/v1",
     "HTTPS://API.DEEPSEEK.COM:443/v1",

@@ -31,6 +31,8 @@ enum BalanceProvider {
     /// 88api.net（及其子域名）都提供同一个余额接口，Codex 等应用的地址还带 `/v1`；
     /// 查询沿用用户填的域名，用 .net 的大陆用户就查 .net。
     Api88(String),
+    /// ShopDonk Gateway (`api.shopdonk.com` / `shopdonk.com`), HTTPS only.
+    ShopDonk,
 }
 
 fn detect_provider(base_url: &str) -> Option<BalanceProvider> {
@@ -49,9 +51,25 @@ fn detect_provider(base_url: &str) -> Option<BalanceProvider> {
         Some(BalanceProvider::NovitaAI)
     } else if host_is(&["api.xiaomimimo.com"]) {
         Some(BalanceProvider::Mimo)
+    } else if is_shopdonk_base_url(base_url) {
+        Some(BalanceProvider::ShopDonk)
     } else {
         api88_origin(base_url).map(BalanceProvider::Api88)
     }
+}
+
+/// Match HTTPS `shopdonk.com` and subdomains (e.g. `api.shopdonk.com`) on host label boundaries.
+pub(crate) fn is_shopdonk_base_url(base_url: &str) -> bool {
+    let Some(url) = url::Url::parse(base_url.trim()).ok() else {
+        return false;
+    };
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str().map(|h| h.trim_end_matches('.').to_ascii_lowercase()) else {
+        return false;
+    };
+    codex_url_host_matches_any(&host, &["shopdonk.com"])
 }
 
 /// 只认 HTTPS 下的 88api.ai、88api.net 及其子域名（按 host 标签边界匹配），不认
@@ -82,6 +100,7 @@ pub(crate) fn detect_provider_id(base_url: &str) -> Option<&'static str> {
         BalanceProvider::NovitaAI => "novita",
         BalanceProvider::Mimo => "mimo",
         BalanceProvider::Api88(_) => "88api",
+        BalanceProvider::ShopDonk => "shopdonk",
     })
 }
 
@@ -727,6 +746,176 @@ pub async fn get_balance(base_url: &str, api_key: &str) -> Result<UsageResult, S
         BalanceProvider::NovitaAI => query_novita(api_key).await,
         BalanceProvider::Mimo => query_mimo(api_key).await,
         BalanceProvider::Api88(origin) => query_88api(&origin, api_key).await,
+        BalanceProvider::ShopDonk => query_shopdonk(api_key).await,
+    }
+}
+
+// ── ShopDonk ────────────────────────────────────────────────
+// GET https://shopdonk.com/api/token/check (Bearer API Key)
+// Supports both Startup Credit USD keys (`usd_quota`) and Shop Wallet VND keys (`vnd_quota`).
+
+async fn query_shopdonk(api_key: &str) -> Result<UsageResult, String> {
+    let origin = crate::services::shopdonk_usage::shopdonk_origin();
+    query_shopdonk_at(&origin, api_key).await
+}
+
+async fn query_shopdonk_at(origin: &str, api_key: &str) -> Result<UsageResult, String> {
+    let origin = origin.trim_end_matches('/');
+    let client = crate::proxy::http_client::get();
+
+    let request = client
+        .get(format!("{origin}/api/token/check"))
+        .header("Authorization", format!("Bearer {api_key}"))
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs(15));
+    let body = match send_for_json(request).await? {
+        JsonReply::Body(body) => body,
+        JsonReply::Denied(status) => return Ok(make_auth_error(status)),
+        JsonReply::Failed(message) => return Ok(make_error(message)),
+    };
+
+    Ok(parse_shopdonk_balance(&body))
+}
+
+fn parse_shopdonk_balance(body: &serde_json::Value) -> UsageResult {
+    let ok = body.get("success").and_then(|v| v.as_bool()) == Some(true);
+    let Some(data) = body
+        .get("data")
+        .filter(|d| ok && d.is_object() && d.get("ok").and_then(|v| v.as_bool()) != Some(false))
+    else {
+        let message = body
+            .get("error")
+            .and_then(|v| v.as_str())
+            .filter(|m| !m.is_empty())
+            .unwrap_or("Invalid ShopDonk quota response");
+        return make_error(message.to_string());
+    };
+
+    let status_upper = data
+        .get("status")
+        .and_then(|v| v.as_str())
+        .unwrap_or("ACTIVE")
+        .to_ascii_uppercase();
+    let is_valid = !matches!(status_upper.as_str(), "DISABLED" | "EXPIRED" | "INVALID");
+    let invalid_message = if is_valid {
+        None
+    } else {
+        Some(format!("Key status: {status_upper}"))
+    };
+
+    let billing_mode = data
+        .get("billing_mode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    // Pool Accounts / Shop Wallet (VND)
+    if billing_mode == "shop_wallet_vnd"
+        || data.get("vnd_quota").is_some_and(|v| v.is_object())
+    {
+        let Some(vnd) = data.get("vnd_quota").filter(|v| v.is_object()) else {
+            return make_error("Missing ShopDonk wallet quota data".to_string());
+        };
+        let wallet_avail = parse_f64_field(vnd, "wallet_available_vnd").filter(|v| v.is_finite());
+        let key_cap = parse_f64_field(vnd, "key_cap_vnd").filter(|v| v.is_finite() && *v > 0.0);
+        let key_used = parse_f64_field(vnd, "key_used_vnd").filter(|v| v.is_finite());
+        let key_rem = parse_f64_field(vnd, "key_remaining_cap_vnd").filter(|v| v.is_finite());
+        let today_used = parse_f64_field(vnd, "today_used_vnd").filter(|v| v.is_finite());
+
+        let mut rows = Vec::new();
+        if let Some(avail) = wallet_avail {
+            let extra = today_used.map(|t| format!("Today {:.0} VND", t));
+            rows.push(UsageData {
+                plan_name: Some("ShopDonk Wallet".to_string()),
+                remaining: Some(avail),
+                remaining_kind: None,
+                total: None,
+                used: None,
+                unit: Some("VND".to_string()),
+                is_valid: Some(is_valid),
+                pace_window: Default::default(),
+                invalid_message: invalid_message.clone(),
+                extra,
+            });
+        }
+        if key_used.is_some() || key_cap.is_some() {
+            let key_label = data
+                .get("key_name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| format!("Key · {s}"))
+                .unwrap_or_else(|| "ShopDonk Key".to_string());
+            rows.push(UsageData {
+                plan_name: Some(key_label),
+                remaining: key_rem,
+                remaining_kind: key_rem.map(|_| RemainingKind::KeyLimit),
+                total: key_cap,
+                used: key_used,
+                unit: Some("VND".to_string()),
+                is_valid: Some(is_valid),
+                pace_window: Default::default(),
+                invalid_message,
+                extra: None,
+            });
+        }
+        if rows.is_empty() {
+            return make_error("Missing ShopDonk wallet balance".to_string());
+        }
+        return UsageResult {
+            success: true,
+            data: Some(rows),
+            error: None,
+        };
+    }
+
+    // Startup Credit USD key
+    let Some(usd) = data.get("usd_quota").filter(|v| v.is_object()) else {
+        return make_error("Missing ShopDonk USD quota data".to_string());
+    };
+    let (Some(total), Some(used), Some(remaining)) = (
+        parse_f64_field(usd, "total_usd").filter(|v| v.is_finite()),
+        parse_f64_field(usd, "used_usd").filter(|v| v.is_finite()),
+        parse_f64_field(usd, "remaining_usd").filter(|v| v.is_finite()),
+    ) else {
+        return make_error("Invalid ShopDonk USD quota amounts".to_string());
+    };
+    let today_used = parse_f64_field(usd, "today_used_usd").filter(|v| v.is_finite());
+    let used_pct = parse_f64_field(usd, "used_pct").filter(|v| v.is_finite());
+    let plan_name = data
+        .get("local_delivery")
+        .and_then(|l| l.get("plan_name"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| "ShopDonk Credit".to_string());
+
+    let mut extra_parts = Vec::new();
+    if let Some(today) = today_used {
+        extra_parts.push(format!("Today ${today:.2}"));
+    }
+    if let Some(pct) = used_pct {
+        extra_parts.push(format!("{pct:.2}% used"));
+    }
+    let extra = if extra_parts.is_empty() {
+        None
+    } else {
+        Some(extra_parts.join(" · "))
+    };
+
+    UsageResult {
+        success: true,
+        data: Some(vec![UsageData {
+            plan_name: Some(plan_name),
+            remaining: Some(remaining),
+            remaining_kind: None,
+            total: Some(total),
+            used: Some(used),
+            unit: Some("USD".to_string()),
+            is_valid: Some(is_valid),
+            pace_window: Default::default(),
+            invalid_message,
+            extra,
+        }]),
+        error: None,
     }
 }
 
@@ -1392,5 +1581,125 @@ mod tests {
             .error
             .unwrap();
         assert_eq!(msg, "无效的令牌");
+    }
+
+    #[test]
+    fn shopdonk_detection_requires_https_host_boundary() {
+        for valid in [
+            "https://api.shopdonk.com",
+            "https://api.shopdonk.com/v1",
+            "https://shopdonk.com/v1",
+            "HTTPS://API.SHOPDONK.COM:443/v1",
+        ] {
+            assert_eq!(detect_provider_id(valid), Some("shopdonk"), "should match {valid}");
+        }
+        for invalid in [
+            "http://api.shopdonk.com/v1",
+            "https://shopdonk.com.example.com/v1",
+            "https://example.com/api.shopdonk.com/v1",
+            "api.shopdonk.com/v1",
+        ] {
+            assert_eq!(detect_provider_id(invalid), None, "should reject {invalid}");
+        }
+    }
+
+    #[test]
+    fn shopdonk_parses_startup_usd_and_shop_wallet_vnd_balances() {
+        // 1. Startup Credit USD key
+        let usd_res = parse_shopdonk_balance(&json!({
+            "success": true,
+            "data": {
+                "ok": true,
+                "billing_mode": "startup_usd",
+                "status": "ACTIVE",
+                "local_delivery": {
+                    "verified": true,
+                    "plan_name": "API Gemini $200 Credit USD (+KM $40)"
+                },
+                "usd_quota": {
+                    "base_usd": 200.0,
+                    "promo_usd": 40.0,
+                    "total_usd": 240.0,
+                    "used_usd": 111.75,
+                    "today_used_usd": 24.0,
+                    "remaining_usd": 128.25,
+                    "used_pct": 46.56
+                }
+            }
+        }));
+        assert!(usd_res.success);
+        let rows = usd_res.data.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].plan_name.as_deref(), Some("API Gemini $200 Credit USD (+KM $40)"));
+        assert_eq!(rows[0].remaining, Some(128.25));
+        assert_eq!(rows[0].used, Some(111.75));
+        assert_eq!(rows[0].total, Some(240.0));
+        assert_eq!(rows[0].unit.as_deref(), Some("USD"));
+        assert_eq!(rows[0].is_valid, Some(true));
+        assert!(rows[0].extra.as_deref().unwrap().contains("Today $24.00"));
+
+        // 2. Pool Accounts / Shop Wallet VND key
+        let vnd_res = parse_shopdonk_balance(&json!({
+            "success": true,
+            "data": {
+                "ok": true,
+                "billing_mode": "shop_wallet_vnd",
+                "status": "ACTIVE",
+                "key_name": "prod-key",
+                "vnd_quota": {
+                    "wallet_available_vnd": 94024.0,
+                    "key_cap_vnd": 200000.0,
+                    "key_used_vnd": 50000.0,
+                    "key_remaining_cap_vnd": 150000.0,
+                    "today_used_vnd": 12000.0
+                }
+            }
+        }));
+        assert!(vnd_res.success);
+        let rows = vnd_res.data.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].plan_name.as_deref(), Some("ShopDonk Wallet"));
+        assert_eq!(rows[0].remaining, Some(94024.0));
+        assert_eq!(rows[0].unit.as_deref(), Some("VND"));
+        assert_eq!(rows[1].plan_name.as_deref(), Some("Key · prod-key"));
+        assert_eq!(rows[1].remaining, Some(150000.0));
+        assert_eq!(rows[1].total, Some(200000.0));
+        assert_eq!(rows[1].used, Some(50000.0));
+    }
+
+    #[tokio::test]
+    async fn shopdonk_queries_token_check_with_bearer_header() {
+        ensure_no_proxy_for_loopback();
+        let body = json!({
+            "success": true,
+            "data": {
+                "ok": true,
+                "billing_mode": "startup_usd",
+                "status": "ACTIVE",
+                "usd_quota": {
+                    "total_usd": 120.0,
+                    "used_usd": 30.0,
+                    "today_used_usd": 5.0,
+                    "remaining_usd": 90.0,
+                    "used_pct": 25.0
+                }
+            }
+        })
+        .to_string();
+        let (origin, captured, handle) =
+            spawn_capture_server(vec![Some(http_response("200 OK", &body))]);
+        let res = query_shopdonk_at(&origin, "sd_ai_deadbeef123456")
+            .await
+            .expect("query_shopdonk_at ok");
+        handle.join().unwrap();
+        assert!(res.success);
+        let data = res.data.unwrap();
+        assert_eq!(data[0].remaining, Some(90.0));
+        let req = &captured.lock().unwrap()[0];
+        assert!(req.contains("GET /api/token/check "));
+        assert!(
+            req.contains("authorization: Bearer sd_ai_deadbeef123456")
+                || req.contains("Authorization: Bearer sd_ai_deadbeef123456")
+        );
     }
 }

@@ -70,6 +70,7 @@ import { resolveRequestLogColumns } from "./requestLogColumns";
 import type { UsageDisplaySettings } from "@/types";
 import { UsageDateRangePicker } from "./UsageDateRangePicker";
 import { UsageHeatmap } from "./UsageHeatmap";
+import { ShopDonkUsagePanel } from "./ShopDonkUsagePanel";
 import {
   LOG_PAGE_SIZES,
   type LogPageSize,
@@ -313,6 +314,29 @@ export function UsageDashboard({
   );
   const [detailRequestId, setDetailRequestId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Detect configured ShopDonk API keys across all apps for live Gateway sync
+  const shopDonkKeysQuery = useQuery({
+    queryKey: ["shopdonk-keys"],
+    queryFn: () =>
+      typeof usageApi.listShopDonkKeys === "function"
+        ? usageApi.listShopDonkKeys()
+        : Promise.resolve([]),
+    staleTime: 30_000,
+  });
+  const shopDonkKeys = shopDonkKeysQuery.data ?? [];
+  const hasShopDonkKeys = shopDonkKeys.length > 0;
+  const [usageSourceChoice, setUsageSourceChoice] = useState<
+    "auto" | "shopdonk" | "local"
+  >("auto");
+  const effectiveUsageSource: "shopdonk" | "local" =
+    usageSourceChoice === "local"
+      ? "local"
+      : usageSourceChoice === "shopdonk" && hasShopDonkKeys
+        ? "shopdonk"
+        : hasShopDonkKeys && shopDonkKeys.some((k) => k.isActive)
+          ? "shopdonk"
+          : "local";
   const [showRebuildConfirm, setShowRebuildConfirm] = useState(false);
   const [rebuildingCodex, setRebuildingCodex] = useState(false);
   const [syncingSession, setSyncingSession] = useState(false);
@@ -985,6 +1009,52 @@ export function UsageDashboard({
     </div>
   );
 
+  const sourceSwitcher = hasShopDonkKeys ? (
+    <div className="flex flex-wrap items-center justify-between gap-2 px-6 pt-2">
+      <div
+        role="group"
+        aria-label="Usage data source"
+        className="inline-flex h-8 items-center gap-0.5 rounded-[8px] border border-border-strong bg-surface p-[2px]"
+      >
+        <button
+          type="button"
+          aria-pressed={effectiveUsageSource === "shopdonk"}
+          onClick={() => setUsageSourceChoice("shopdonk")}
+          className={cn(
+            "h-[26px] rounded-[5px] px-3 text-caption font-medium transition-colors",
+            effectiveUsageSource === "shopdonk"
+              ? "bg-emerald-500/15 font-semibold text-emerald-700 dark:text-emerald-300"
+              : "text-fg-2 hover:text-fg-1",
+          )}
+        >
+          ShopDonk Gateway (Live Sync)
+        </button>
+        <button
+          type="button"
+          aria-pressed={effectiveUsageSource === "local"}
+          onClick={() => setUsageSourceChoice("local")}
+          className={cn(
+            "h-[26px] rounded-[5px] px-3 text-caption font-medium transition-colors",
+            effectiveUsageSource === "local"
+              ? "bg-subtle font-semibold text-fg-1"
+              : "text-fg-2 hover:text-fg-1",
+          )}
+        >
+          Local Session Logs (Estimate)
+        </button>
+      </div>
+      {effectiveUsageSource === "local" && (
+        <div className="flex items-center gap-2 text-caption text-fg-2">
+          <span>
+            Local session logs estimate cost on this PC only. Switch to{" "}
+            <strong className="text-fg-1">ShopDonk Gateway</strong> to match
+            exact quota on shopdonk.com.
+          </span>
+        </div>
+      )}
+    </div>
+  ) : null;
+
   return (
     <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <AppPageHeader
@@ -995,8 +1065,18 @@ export function UsageDashboard({
         }
         actions={headerActions}
       />
-      {filterRow}
-      {body}
+      {sourceSwitcher}
+      {effectiveUsageSource === "shopdonk" && hasShopDonkKeys ? (
+        <ShopDonkUsagePanel
+          keys={shopDonkKeys}
+          refreshIntervalMs={refreshIntervalMs}
+        />
+      ) : (
+        <>
+          {filterRow}
+          {body}
+        </>
+      )}
 
       <RequestDetailPanel
         requestId={detailRequestId}

@@ -374,3 +374,169 @@ export function isUnpricedUsage(log: UsageCostLog): boolean {
     totalCost === 0
   );
 }
+
+// ── ShopDonk Gateway Live Sync Types ──────────────────────────────────────
+
+export interface ShopDonkKeyDescriptor {
+  keyId: string;
+  keyMasked: string;
+  providerNames: string[];
+  apps: string[];
+  isActive: boolean;
+}
+
+export interface ShopDonkUsdQuota {
+  provider?: string;
+  base_usd: number;
+  promo_usd: number;
+  total_usd: number;
+  used_usd: number;
+  today_used_usd?: number;
+  remaining_usd: number;
+  used_pct: number;
+  input_usd: number;
+  output_usd: number;
+  cached_usd: number;
+}
+
+export interface ShopDonkVndQuota {
+  currency: string;
+  wallet_available_vnd: number | null;
+  wallet_reserved_vnd?: number | null;
+  key_cap_vnd: number | null;
+  key_used_vnd: number;
+  key_remaining_cap_vnd: number | null;
+  today_used_vnd: number;
+  used_pct: number | null;
+}
+
+export interface ShopDonkPeriodSummary {
+  days: number;
+  currency: "USD" | "VND" | string;
+  requests: number;
+  settled_requests: number;
+  failures: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  total_tokens: number;
+  cache_hit_rate: number;
+  total_cost: number;
+}
+
+export interface ShopDonkHourlyBucket {
+  hour: string;
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  total_tokens: number;
+  cost: number;
+}
+
+export interface ShopDonkDailyBucket {
+  day: string;
+  requests: number;
+  settled_requests: number;
+  failures: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  total_tokens: number;
+  cost: number;
+}
+
+export interface ShopDonkModelRow {
+  model: string;
+  requests: number;
+  settled_requests?: number;
+  failures?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  total_tokens?: number;
+  cost?: number;
+}
+
+export interface ShopDonkGatewayLogItem {
+  currency: "USD" | "VND" | string;
+  request_id: string;
+  model: string;
+  protocol?: string | null;
+  status: string;
+  occurred_at: string;
+  charged_usd?: string | number;
+  charged_vnd?: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_tokens?: number;
+  cache_write_tokens?: number;
+  total_tokens?: number;
+}
+
+export interface ShopDonkSyncedUsagePayload {
+  ok: boolean;
+  source: string;
+  billing_mode: "startup_usd" | "shop_wallet_vnd" | "legacy_summary_only" | string;
+  currency: "USD" | "VND" | string;
+  status: string;
+  key_masked: string;
+  key_name?: string | null;
+  plan_name?: string;
+  observed_at?: string | null;
+  days: number;
+  usd_quota?: ShopDonkUsdQuota | null;
+  vnd_quota?: ShopDonkVndQuota | null;
+  local_delivery?: {
+    verified?: boolean;
+    plan_name?: string;
+    order_code?: string;
+  } | null;
+  lifetime_usage?: {
+    requests?: number;
+    settled_requests?: number;
+    failures?: number;
+    input_tokens?: number;
+    output_tokens?: number;
+    cache_read_tokens?: number;
+    cache_write_tokens?: number;
+    total_tokens?: number;
+    by_model?: ShopDonkModelRow[];
+  } | null;
+  period_summary?: ShopDonkPeriodSummary | null;
+  hourly?: ShopDonkHourlyBucket[];
+  daily?: ShopDonkDailyBucket[];
+  by_model?: ShopDonkModelRow[];
+  items?: ShopDonkGatewayLogItem[];
+  has_more?: boolean;
+  next_cursor?: string | null;
+}
+
+export interface ShopDonkSyncedUsageResponse {
+  hasKeys: boolean;
+  keys: ShopDonkKeyDescriptor[];
+  selectedKeyId: string | null;
+  syncedAt: string;
+  source: string;
+  fallbackSummaryOnly: boolean;
+  data: ShopDonkSyncedUsagePayload | null;
+  error: string | null;
+}
+
+export interface DonkSwitchUpdateInfo {
+  currentVersion: string;
+  availableVersion: string;
+  hasUpdate: boolean;
+  tag: string;
+  notesVi: string;
+  notesEn: string;
+  setupUrl: string;
+  portableUrl: string;
+  releaseUrl: string;
+  guideUrl: string;
+  publishedAt?: string | null;
+}

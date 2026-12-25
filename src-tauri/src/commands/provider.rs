@@ -856,7 +856,12 @@ async fn query_provider_usage_inner(
     }
 
     // ── 官方余额查询路径 ──
-    if template_type == TEMPLATE_TYPE_BALANCE {
+    let auto_shopdonk_balance = usage_script.is_none()
+        && {
+            let (base_url, _) = resolve_native_credentials(&app_type, provider);
+            crate::services::balance::is_shopdonk_base_url(&base_url)
+        };
+    if template_type == TEMPLATE_TYPE_BALANCE || auto_shopdonk_balance {
         // 按 app 区分的凭据存储格式提取 Base URL 与 API Key
         let (base_url, api_key) = resolve_native_credentials(&app_type, provider);
 
